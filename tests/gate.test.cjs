@@ -61,6 +61,16 @@ test('only supported feed cursor partials are paused; unrelated requests preserv
     {name: 'not feed descendant', feed: false},
     {name: 'login partial', src: '/svc/shreddit/partial/id/login?after=c'},
     {name: 'media', src: '/image.png?after=c'},
+    // Live December 2026 shapes, copied from runtime evidence: the boundary
+    // partial and its cursor src are UNCHANGED, so the matcher must still fire.
+    {name: 'dec 2026 home partial', page: '/', src: '/svc/shreddit/feeds/popular-feed?after=dDNfMXloc3F1dw%3D%3D&distance=4&adDistance=2&navigationSessionId=65fc56f6-b3a6-4475-8b46-b04bf3aa4292&ad_posts_served=1&cursor=dDNfMXloc3F1dw%3D%3D&sort=BEST', paused: true},
+    {name: 'dec 2026 subreddit partial', page: '/r/aww/', src: '/svc/shreddit/community-more-posts/best/?after=dDNfMXlpYzduaw%3D%3D&t=DAY&name=aww&adDistance=2&ad_posts_served=1&navigationSessionId=9502b5f8-7e2a-43de-ae42-0b804d33a528&feedLength=4', paused: true},
+    // Matej's LOGGED-IN front page, captured 2026-12-12 with the read-only
+    // console probe (scripts/probes/logged_in_boundary_probe.js): the front
+    // page is the personalized "for you" feed, a different endpoint from the
+    // logged-out popular feed. The matcher must accept it (gateWouldPause).
+    {name: 'dec 2026 logged-in home (for-you) partial', page: '/', src: '/svc/shreddit/feeds/interest-home-feed?after=dDNfMXlpOG9kcA%3D%3D&distance=4&adDistance=1&navigationSessionId=c97417de-f4f4-4d97-8bda-82e6586a9a5f&ad_posts_served=1&cursor=dDNfMXlpOG9kcA%3D%3D&feed=for-you', paused: true},
+    {name: 'dec 2026 logged-in home next page', page: '/', src: '/svc/shreddit/feeds/interest-home-feed?after=dDNfMXlpbjE0dg%3D%3D&distance=32&adDistance=6&navigationSessionId=c97417de-f4f4-4d97-8bda-82e6586a9a5f&ad_posts_served=4&cursor=dDNfMXlpbjE0dg%3D%3D&feed=for-you&referer=www.reddit.com', paused: true},
   ];
   for (const c of cases) {
     const f = fixture(c); const result = new f.Partial()._loadContent();
@@ -90,4 +100,53 @@ test('late definition is patched before native upgrade calls the loader', () => 
 test('detached gate cannot load after navigation', async () => {
   const f = fixture(); const p = new f.Partial(); p._loadContent(); p.isConnected = false;
   await f.button().click(); assert.equal(f.requests(), 0);
+});
+
+test('a reused boundary element is gated again after its batch loaded', async () => {
+  const f = fixture(); const p = new f.Partial();
+  const first = p._loadContent();
+  await f.button().click();
+  assert.equal(await first, '<article>batch</article>');
+  assert.equal(f.requests(), 1);
+  assert.equal(f.button().hidden, true);
+  // Reddit may keep the SAME boundary element for the next page and only
+  // rewrite its src. The gate has to pause again: returning the previous,
+  // already resolved response would let the feed paginate with no choice at
+  // all - the reported "infinite scroll after the first Load more" symptom.
+  let settled = false;
+  const second = p._loadContent();
+  second.then(() => { settled = true; });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(settled, false, 'reused element resolved without a choice');
+  assert.equal(f.requests(), 1, 'reused element fetched without a choice');
+  assert.equal(f.button().hidden, false, 'no Load more control after reusing the element');
+  await f.button().click();
+  assert.equal(await second, '<article>batch</article>');
+  assert.equal(f.requests(), 2);
+});
+
+
+test('a failed batch does not consume the gate; a reused element re-arms after success', async () => {
+  let attempt = 0;
+  const f = fixture({load: () => { if (++attempt === 1) throw Error('offline'); return 'batch-' + attempt; }});
+  const p = new f.Partial();
+  const first = p._loadContent();
+  await f.button().click();
+  assert.match(f.status().textContent, /retry/);
+  assert.equal(f.button().hidden, false, 'a failed batch hid the control');
+  // A failure leaves the boundary waiting, and a call on the same element
+  // shares that wait instead of fetching or resolving on its own.
+  const second = p._loadContent();
+  assert.equal(second, first, 'awaiting boundary produced a second promise');
+  assert.equal(f.requests(), 1);
+  await f.button().click();
+  assert.equal(await second, 'batch-2');
+  assert.equal(f.requests(), 2);
+  // After the success the element may be reused for the next page: gate again.
+  const third = p._loadContent();
+  assert.notEqual(third, second, 'a reused element kept the stale resolved promise');
+  assert.equal(f.requests(), 2);
+  await f.button().click();
+  assert.equal(await third, 'batch-3');
+  assert.equal(f.requests(), 3);
 });
