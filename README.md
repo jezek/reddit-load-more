@@ -11,8 +11,9 @@ Each activation admits one batch chosen by Reddit; subsequent batches wait again
 3. Select **Load Temporary Add-on** and choose `extension/manifest.json`.
 4. Refresh any open Reddit tabs and scroll to the end of the loaded feed.
 
-Alternatively, build an XPI with `python3 tools/package.py` and select
-`dist/reddit-load-more-0.1.1.xpi`. The package is unsigned: temporary add-ons
+Alternatively, build an XPI with `python3 tools/package.py` and select the
+`dist/reddit-load-more-<version>.xpi` it reports (the version comes from
+`extension/manifest.json`). The package is unsigned: temporary add-ons
 are removed when Firefox restarts. Permanent installation requires Mozilla signing.
 To remove it sooner, disable or remove the add-on in Firefox and refresh Reddit.
 
@@ -25,6 +26,21 @@ another stable pause. The test and its limits are described in [ACCEPTANCE.md](A
 The manifest requires Firefox 142 or newer; other versions, logged-in feeds,
 old/mobile Reddit and all communities or sort modes have not all been tested.
 Mouse and keyboard activation were tested, but this is not a full accessibility audit.
+
+### Version 0.1.2 re-arm correction
+
+The gate armed once per boundary element and never re-armed it. Reddit may
+reuse the same `faceplate-partial` for the next page and only rewrite its
+`src`; the next call then received the previous, already resolved response, so
+no control appeared, no request was made and the native loader was handed stale
+HTML. The gate now keeps one record per boundary element and re-arms it after
+every admitted batch: one control per batch, one native request per trusted
+activation, and a failed batch stays retryable. The matcher, permissions,
+extension ID, minimum Firefox version, JavaScript seam and CSS are otherwise
+unchanged.
+
+The live acceptance record in [ACCEPTANCE.md](ACCEPTANCE.md) predates this
+build and has not been re-run for it.
 
 ### Version 0.1.1 compatibility correction
 
