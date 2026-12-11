@@ -27,7 +27,9 @@ def interrupted(_signum, _frame):
 
 signal.signal(signal.SIGTERM, interrupted)
 signal.signal(signal.SIGALRM, interrupted)
-signal.alarm(150)
+# Bounded runtime: every wait below is separately capped and polling exits
+# early on a fast page; the cap only matters on a pathologically slow egress.
+signal.alarm(420)
 sock = socket.socket()
 sock.bind(('127.0.0.1', 0))
 port = sock.getsockname()[1]
@@ -86,6 +88,18 @@ def snapshot():
         (u.pathname.includes('/feeds/') || u.pathname.includes('/community-more-posts/')) && u.searchParams.has('after');
       }).map(e=>({path:new URL(e.name).pathname,after:new URL(e.name).searchParams.get('after'),duration:e.duration})),
       status:[...document.querySelectorAll('.reddit-load-more-boundary [role=status]')].map(x=>x.textContent)}""")
+
+def wait_for(predicate, timeout):
+    # Poll a live snapshot instead of sleeping a fixed amount: the boundary
+    # trigger latency varies (observed 0.5-5 s) and one native batch fetch
+    # through a slow egress path measured 8-11 s, with resource-timing
+    # entries appearing only once a response completes.
+    deadline = time.time() + timeout
+    state = snapshot()
+    while not predicate(state) and time.time() < deadline:
+        time.sleep(1)
+        state = snapshot()
+    return state
 
 def get_button():
     element = js("""const b=[...document.querySelectorAll('.reddit-load-more-button')].find(b=>!b.hidden&&!b.disabled);
@@ -178,8 +192,7 @@ try:
             assert initial['posts'] > 0 and initial['seenPostIds'], ('initial-feed-or-identities-missing', initial)
             assert len(initial['requests']) == 0, ('auto-prefetched-before-choice', initial)
             js('window.scrollTo(0,document.documentElement.scrollHeight);return true')
-            time.sleep(3)
-            before = snapshot()
+            before = wait_for(lambda s: s['buttons'] == 1, 20)
             result['pages'][name]['scrolledWithoutClick'] = before
             assert len(before['requests']) == 0, ('automatic-batch-request', before)
             assert before['seenPostIds'] == initial['seenPostIds'], ('automatic-post-growth', before)
@@ -187,28 +200,26 @@ try:
             button = get_button()
             screen(name + '-paused')
             post('/element/' + button + '/click', {})
-            time.sleep(4)
-            after = snapshot()
+            after = wait_for(lambda s: len(s['requests']) == 1
+                             and set(s['seenPostIds']) > set(before['seenPostIds']), 40)
             result['pages'][name]['afterClick'] = after
             assert len(after['requests']) == 1 and set(after['seenPostIds']) > set(before['seenPostIds']), ('click-did-not-load-exactly-one', after)
             # Native pagination requests the next partial only near its boundary.
             # A gate need not exist while the newly loaded batch is still below us.
             js('window.scrollTo(0,document.documentElement.scrollHeight);return true')
-            time.sleep(3)
-            stopped = snapshot()
+            stopped = wait_for(lambda s: s['buttons'] == 1, 20)
             result['pages'][name]['stoppedAgain'] = stopped
             assert len(stopped['requests']) == 1 and stopped['seenPostIds'] == after['seenPostIds'], ('second-batch-auto-loaded', stopped)
             assert stopped['buttons'] == 1, ('next-boundary-gate-missing', stopped)
             button = get_button()
             post('/element/' + button + '/value', {'text': '\ue007', 'value': ['\ue007']})
-            time.sleep(4)
-            keyboard = snapshot()
+            keyboard = wait_for(lambda s: len(s['requests']) == 2
+                                and set(s['seenPostIds']) > set(stopped['seenPostIds']), 40)
             result['pages'][name]['afterEnter'] = keyboard
             assert len(keyboard['requests']) == 2 and set(keyboard['seenPostIds']) > set(stopped['seenPostIds']), ('enter-did-not-load-exactly-one', keyboard)
             screen(name + '-after-keyboard')
             js('window.scrollTo(0,document.documentElement.scrollHeight);return true')
-            time.sleep(3)
-            final = snapshot()
+            final = wait_for(lambda s: s['buttons'] == 1, 20)
             result['pages'][name]['stoppedAfterEnter'] = final
             assert len(final['requests']) == 2 and final['seenPostIds'] == keyboard['seenPostIds'] and final['buttons'] == 1, ('third-batch-not-paused', final)
         except Exception as error:
