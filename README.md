@@ -27,6 +27,35 @@ The manifest requires Firefox 142 or newer; other versions, logged-in feeds,
 old/mobile Reddit and all communities or sort modes have not all been tested.
 Mouse and keyboard activation were tested, but this is not a full accessibility audit.
 
+### Version 0.1.3 diagnostics
+
+0.1.3 adds an **observe-only** recorder, so an intermittent failure can be
+captured and sent back. It changes no gate behaviour, adds no permission and
+sends nothing anywhere: the log stays in the page.
+
+It separates the three ways a feed can keep loading by itself:
+
+| what the log shows | what it means |
+| --- | --- |
+| `patch` with `outcome: "declined"`, or `patch-clobbered` | the hook was not installed, or Reddit replaced `_loadContent` afterwards |
+| `call` with `v: "pass"` and a reason `r` | the gate saw the call and let it through; `r` names the rule that declined it |
+| `cursor`, then `leak` | a feed request happened with no admitted batch behind it: pagination no longer goes through `faceplate-partial` |
+
+**Capturing a failure.** On the Reddit tab, open the console (F12 > Console)
+and run:
+
+```js
+__rlm.summary()      // counters and the current state
+copy(__rlm.dump())   // the whole log onto the clipboard - send this
+```
+
+The log is mirrored into `localStorage` (key `rlmDiagLog`), so it survives a
+reload, a closed tab and a browser restart, and `dump()` also returns the
+previous sessions. It holds URLs, counts and element attributes only: no post
+content, no cookies, no credentials. `__rlm.clear()` forgets it. To switch the
+recorder off completely use `localStorage.setItem('rlmDiag', '0')`;
+`'console'` additionally echoes every event while the page is open.
+
 ### Version 0.1.2 re-arm correction
 
 The gate armed once per boundary element and never re-armed it. Reddit may

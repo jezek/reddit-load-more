@@ -6,7 +6,8 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../extension/gate.js'), 'utf8');
 
 function fixture({page = '/', src = '/svc/shreddit/feeds/popular-feed?after=cursor',
-                  slot = 'load-after', feed = true, existing = true, load} = {}) {
+                  slot = 'load-after', feed = true, existing = true, load,
+                  diag = false, brokenDiag = false} = {}) {
   const wrappers = [];
   let requests = 0;
   class Element {
@@ -25,11 +26,23 @@ function fixture({page = '/', src = '/svc/shreddit/feeds/popular-feed?after=curs
   }
   const registry = {ctor: existing ? Partial : null, get() { return this.ctor; },
     define(name, ctor) { this.ctor = ctor; this.upgrade?.(new ctor()); }};
-  vm.runInNewContext(source, {window: {customElements: registry},
+  // The 0.1.3 recorder is optional: without it the gate must behave exactly
+  // as before, and with a throwing one it must still behave exactly as before.
+  const events = [];
+  let probe = null;
+  const sink = diag || brokenDiag ? {
+    add(event, data) {
+      if (brokenDiag) throw Error('recorder broken');
+      events.push(Object.assign({ev: event}, data));
+    },
+    setProbe(fn) { probe = fn; }
+  } : undefined;
+  vm.runInNewContext(source, {window: {customElements: registry, __rlm: sink},
     location: new URL(page, 'https://www.reddit.com'), URL,
     document: {createElement(name) { return new Element(name); }}});
   if (!existing) registry.define('faceplate-partial', Partial);
-  return {Partial, registry, wrappers, requests: () => requests,
+  return {Partial, registry, wrappers, requests: () => requests, events,
+    probe: () => (probe ? probe() : null),
     button: () => wrappers.at(-1).children[1], status: () => wrappers.at(-1).children[0]};
 }
 
@@ -149,4 +162,63 @@ test('a failed batch does not consume the gate; a reused element re-arms after s
   await f.button().click();
   assert.equal(await third, 'batch-3');
   assert.equal(f.requests(), 3);
+});
+
+test('every boundary-shaped call is reported with its verdict and reason', () => {
+  // The reason codes are what makes an intermittent "it scrolled away" report
+  // decidable after the fact: hook missing, matcher declined (and which rule),
+  // or a seam this build never sees.
+  const cases = [
+    {name: 'home cursor', src: '/svc/shreddit/feeds/popular-feed?after=c', v: 'gated', r: 'cursor'},
+    {name: 'logged-in for-you', src: '/svc/shreddit/feeds/interest-home-feed?after=c&feed=for-you', v: 'gated', r: 'cursor'},
+    {name: 'subreddit', page: '/r/aww/', src: '/svc/shreddit/community-more-posts/best/?after=c', v: 'gated', r: 'cursor'},
+    {name: 'comment page', page: '/r/aww/comments/abc/title/', src: '/svc/shreddit/feeds/popular-feed?after=c', v: 'pass', r: 'not-feed-page'},
+    {name: 'right rail', src: '/svc/shreddit/feeds/subreddit-right-rail?after=c', v: 'pass', r: 'pathname-not-a-cursor'},
+    {name: 'first page, no cursor yet', src: '/svc/shreddit/feeds/popular-feed', v: 'pass', r: 'no-after-param'},
+    {name: 'empty cursor', src: '/svc/shreddit/feeds/popular-feed?after=', v: 'pass', r: 'no-after-param'},
+    {name: 'other origin', src: 'https://other.example/svc/shreddit/feeds/popular-feed?after=c', v: 'pass', r: 'foreign-origin'},
+    {name: 'other slot', slot: 'load-before', src: '/svc/shreddit/feeds/popular-feed?after=c', v: 'pass', r: 'not-load-after-slot'},
+    {name: 'outside a feed', feed: false, src: '/svc/shreddit/feeds/popular-feed?after=c', v: 'pass', r: 'no-feed-ancestor'},
+  ];
+  for (const c of cases) {
+    const f = fixture(Object.assign({diag: true}, c));
+    new f.Partial()._loadContent();
+    const call = f.events.find((e) => e.ev === 'call');
+    assert.ok(call, c.name + ': the call was recorded');
+    assert.equal(call.v, c.v, c.name);
+    assert.equal(call.r, c.r, c.name);
+  }
+});
+
+test('the gate reports its lifecycle and still ignores synthetic clicks', async () => {
+  const f = fixture({diag: true});
+  const partial = new f.Partial();
+  const waiting = partial._loadContent();
+  assert.deepEqual(f.events.map((e) => e.ev), ['gate-start', 'patch', 'call', 'armed']);
+  assert.equal(f.events[3].fresh, true);
+  assert.equal(f.probe().patchOk, true);
+  await f.button().click(false);
+  assert.deepEqual(f.events.at(-1), {ev: 'click-ignored', reason: 'untrusted'});
+  await f.button().click();
+  assert.equal(await waiting, '<article>batch</article>');
+  assert.equal(f.events.at(-1).ev, 'admitted');
+  assert.equal(f.probe().admitted, 1);
+  assert.equal(f.probe().pending, 0);
+  partial.attrs.src = '/svc/shreddit/feeds/popular-feed?after=next';
+  const again = partial._loadContent();
+  assert.equal(f.events.at(-1).ev, 'armed');
+  assert.equal(f.events.at(-1).fresh, false);
+  assert.equal(f.probe().pending, 1);
+  await f.button().click();
+  await again;
+  assert.equal(f.probe().admitted, 2);
+});
+
+test('a broken recorder cannot break the gate', async () => {
+  const f = fixture({brokenDiag: true});
+  const waiting = new f.Partial()._loadContent();
+  assert.equal(f.requests(), 0);
+  await f.button().click();
+  assert.equal(await waiting, '<article>batch</article>');
+  assert.equal(f.requests(), 1);
 });
