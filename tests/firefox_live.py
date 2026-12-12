@@ -141,9 +141,14 @@ try:
             break
         except OSError:
             time.sleep(.1)
+    # Opt-in container support: when RLM_PROFILE names a pre-seeded NSS
+    # profile (cert9.db with the egress-proxy CA imported), Firefox is
+    # started with -profile so it trusts the MITM certificate. Unset ->
+    # stock behavior, unchanged.
+    profile_args = ['-profile', os.environ['RLM_PROFILE']] if os.environ.get('RLM_PROFILE') else []
     session = request('POST', '/session', {'capabilities': {'alwaysMatch': {
         'browserName': 'firefox', 'pageLoadStrategy': 'eager',
-        'moz:firefoxOptions': {'binary': '/usr/lib/firefox/firefox', 'args': ['-headless'],
+        'moz:firefoxOptions': {'binary': '/usr/lib/firefox/firefox', 'args': ['-headless'] + profile_args,
             'prefs': {'media.autoplay.default': 5, 'layers.acceleration.disabled': True, 'webgl.disabled': True}}
     }}})
     sid = session['sessionId']
