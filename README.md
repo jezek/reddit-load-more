@@ -27,6 +27,19 @@ The manifest requires Firefox 142 or newer; other versions, logged-in feeds,
 old/mobile Reddit and all communities or sort modes have not all been tested.
 Mouse and keyboard activation were tested, but this is not a full accessibility audit.
 
+### Version 0.1.4 the gate stops reading the address bar
+
+Reddit is a single-page app: after you click into a post it keeps the feed you
+came from mounted, and that feed keeps paginating as you scroll. 0.1.3 paused
+the feed only while the address bar still looked like a feed route
+(`/`, `/r/x/new/` &hellip;), so on a comment page the gate stood aside and
+the feed loaded batch after batch with no control - the "Load more worked once
+and then it scrolled forever" report. The decision now reads the element and
+its cursor URL only: a `faceplate-partial` in the `load-after` slot inside a
+`shreddit-feed`, same origin, carrying an `after` cursor for a feed endpoint.
+The current pathname is still written to the diagnostics log on every call, as
+context. No other rule, permission or behaviour changed.
+
 ### Version 0.1.3 diagnostics
 
 0.1.3 adds an **observe-only** recorder, so an intermittent failure can be

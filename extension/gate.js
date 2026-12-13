@@ -26,11 +26,17 @@
     return /^\/(?:|(?:best|hot|new|top|rising|controversial)\/?|r\/[^/]+\/?(?:best|hot|new|top|rising|controversial)?\/?)$/.test(location.pathname);
   }
 
-  // The same rules 0.1.2 applied, in the same order, but it also says WHY a
-  // call was let through: that reason is the whole point of the 0.1.3 log.
-  // Keep it in sync with diagnostics.js (isFeedPage / CURSOR_PATH).
+  // What identifies a feed batch is the ELEMENT, not the address bar. 0.1.3
+  // also demanded that location.pathname be a feed route; on a SPA that is
+  // wrong: Reddit keeps the feed mounted and paginating after a soft navigation
+  // into a post, the pathname is then a comment page, the gate stepped aside
+  // and the feed scrolled away on its own. Matej's capture of 2026-12-13 is the
+  // proof - four leaks, every declined call r:"not-feed-page" on a boundary
+  // that was slot=load-after, inside a shreddit-feed, connected, carrying a
+  // valid cursor src - and .scratch/repro-013b reproduces it deterministically.
+  // The pathname is still recorded on every call, as context. Keep the cursor
+  // rule in sync with diagnostics.js (CURSOR_PATH).
   function classify(partial) {
-    if (!isFeedPage()) return {pause: false, reason: "not-feed-page"};
     if (partial.localName !== "faceplate-partial") return {pause: false, reason: "not-a-partial"};
     const slot = read(partial, "slot");
     if (slot !== "load-after") return {pause: false, reason: "not-load-after-slot"};
@@ -49,6 +55,7 @@
 
   const read = (element, name) => { try { return element.getAttribute(name); } catch (e) { return null; } };
   const closestFeed = (element) => { try { return !!element.closest("shreddit-feed"); } catch (e) { return null; } };
+  const pagePath = () => { try { return location.pathname; } catch (e) { return null; } };
   const shortSrc = (element) => { const src = read(element, "src"); return typeof src === "string" ? src.slice(0, 200) : null; };
   const looksLikeCursor = (src) => !!src && /[?&]after=/.test(src);
 
@@ -175,7 +182,7 @@
       const verdict = classify(this);
       if (verdict.pause) stats.gated++; else stats.passed++;
       note("call", {v: verdict.pause ? "gated" : "pass", r: verdict.reason,
-                    id: this.id || null, slot: slot, src: src,
+                    id: this.id || null, slot: slot, src: src, page: pagePath(),
                     inFeed: closestFeed(this), connected: !!this.isConnected});
       if (!verdict.pause) return Reflect.apply(original, this, args);
       return waitForUser(this, original, args);

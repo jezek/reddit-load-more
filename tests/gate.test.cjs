@@ -65,7 +65,10 @@ test('only supported feed cursor partials are paused; unrelated requests preserv
     {name: 'home', page: '/', paused: true},
     {name: 'subreddit', page: '/r/aww/', src: '/svc/shreddit/community-more-posts/best/?after=c', paused: true},
     {name: 'sorted subreddit', page: '/r/aww/top/', paused: true},
-    {name: 'comment page', page: '/r/aww/comments/abc/title/'},
+    // 0.1.4: the address bar no longer decides. A feed boundary reached
+    // after a soft navigation into a post is STILL a feed boundary (Matej's
+    // 2026-12-13 capture: the feed stays mounted and keeps paginating).
+    {name: 'feed boundary on a comment page (SPA)', page: '/r/aww/comments/abc/title/', paused: true},
     {name: 'sidebar', src: '/svc/shreddit/feeds/subreddit-right-rail?after=c'},
     {name: 'initial batch', src: '/svc/shreddit/feeds/popular-feed'},
     {name: 'empty cursor', src: '/svc/shreddit/feeds/popular-feed?after='},
@@ -172,7 +175,7 @@ test('every boundary-shaped call is reported with its verdict and reason', () =>
     {name: 'home cursor', src: '/svc/shreddit/feeds/popular-feed?after=c', v: 'gated', r: 'cursor'},
     {name: 'logged-in for-you', src: '/svc/shreddit/feeds/interest-home-feed?after=c&feed=for-you', v: 'gated', r: 'cursor'},
     {name: 'subreddit', page: '/r/aww/', src: '/svc/shreddit/community-more-posts/best/?after=c', v: 'gated', r: 'cursor'},
-    {name: 'comment page', page: '/r/aww/comments/abc/title/', src: '/svc/shreddit/feeds/popular-feed?after=c', v: 'pass', r: 'not-feed-page'},
+    {name: 'comment page', page: '/r/aww/comments/abc/title/', src: '/svc/shreddit/feeds/popular-feed?after=c', v: 'gated', r: 'cursor'},
     {name: 'right rail', src: '/svc/shreddit/feeds/subreddit-right-rail?after=c', v: 'pass', r: 'pathname-not-a-cursor'},
     {name: 'first page, no cursor yet', src: '/svc/shreddit/feeds/popular-feed', v: 'pass', r: 'no-after-param'},
     {name: 'empty cursor', src: '/svc/shreddit/feeds/popular-feed?after=', v: 'pass', r: 'no-after-param'},
@@ -221,4 +224,27 @@ test('a broken recorder cannot break the gate', async () => {
   await f.button().click();
   assert.equal(await waiting, '<article>batch</article>');
   assert.equal(f.requests(), 1);
+});
+
+test('a feed boundary is gated after a soft navigation into a post (0.1.4)', async () => {
+  // Matej's capture, 2026-12-13: Reddit is a SPA. He loaded r/Slovakia/new,
+  // used Load more once, clicked into posts, and the mounted feed kept
+  // paginating with the address bar on a comment page. 0.1.3 declined exactly
+  // there (r:"not-feed-page") and the feed scrolled away on its own; four
+  // leaks, every one of them preceded by that reason. The decision must not
+  // read location.pathname - only the element and its cursor src decide.
+  const f = fixture({page: '/r/aww/comments/1abc/repro/',
+                     src: '/svc/shreddit/community-more-posts/new/?after=c&name=aww&feedLength=32',
+                     diag: true});
+  const partial = new f.Partial();
+  const waiting = partial._loadContent();
+  assert.equal(f.requests(), 0, 'no native request while the boundary waits');
+  const call = f.events.find((e) => e.ev === 'call');
+  assert.equal(call.v, 'gated');
+  assert.equal(call.r, 'cursor');
+  assert.equal(call.page, '/r/aww/comments/1abc/repro/', 'the pathname is logged, not judged');
+  await f.button().click();
+  assert.equal(await waiting, '<article>batch</article>');
+  assert.equal(f.requests(), 1);
+  assert.equal(f.probe().admitted, 1);
 });
