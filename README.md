@@ -27,6 +27,33 @@ The manifest requires Firefox 142 or newer; other versions, logged-in feeds,
 old/mobile Reddit and all communities or sort modes have not all been tested.
 Mouse and keyboard activation were tested, but this is not a full accessibility audit.
 
+### Version 0.2.0 the product build ships no recorder
+
+The diagnostics recorder added in 0.1.3 is **not part of the shipped add-on**.
+Both packages are built from one source tree, so a diagnostic build always
+matches the code that is installed:
+
+    python3 tools/package.py          # dist/reddit-load-more-<version>.xpi
+    python3 tools/package.py --diag   # dist/reddit-load-more-<version>-diag.xpi
+
+--`diag builds the diagnostic variant: the identical `gate.js`, plus
+`diagnostics.js`, under the name "Reddit Load more (diagnostics)" and the ID
+`reddit-load-more-diag@...`, so Firefox can never confuse the two. It exists for
+temporary installation while diagnosing a report and is never submitted. The
+manifest is patched in memory, so version and description cannot drift between
+the variants; a test asserts the product manifest never lists the recorder and
+that the two packages differ exactly as described.
+
+While diagnosing, install **one** variant at a time: two content scripts would
+each wrap `_loadContent` and a batch would then need two clicks. Temporary
+add-ons disappear on a Firefox restart, which is the clean way back to the
+product build.
+
+`gate.js` still contains a few guarded reporting calls; with no recorder loaded
+they do nothing, and the offline suite pins both directions. The product add-on
+therefore collects, stores and transmits nothing, which keeps its
+`data_collection_permissions` declaration of `none` accurate.
+
 ### Version 0.1.4 the gate stops reading the address bar
 
 Reddit is a single-page app: after you click into a post it keeps the feed you

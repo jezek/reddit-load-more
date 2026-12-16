@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
+const {execFileSync} = require('node:child_process');
+const os = require('node:os');
 const source = fs.readFileSync(path.join(__dirname, '../extension/gate.js'), 'utf8');
 
 function fixture({page = '/', src = '/svc/shreddit/feeds/popular-feed?after=cursor',
@@ -247,4 +249,47 @@ test('a feed boundary is gated after a soft navigation into a post (0.1.4)', asy
   assert.equal(await waiting, '<article>batch</article>');
   assert.equal(f.requests(), 1);
   assert.equal(f.probe().admitted, 1);
+});
+
+test('the product manifest ships no recorder', () => {
+  // 0.2.0: the recorder is a diagnostic build option, not part of the product.
+  // If it ever reappears here, the shipped add-on would collect again and the
+  // {"required": ["none"]} declaration would need revisiting.
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../extension/manifest.json'), 'utf8'));
+  for (const script of manifest.content_scripts) {
+    assert.ok(!script.js.includes('diagnostics.js'),
+      'diagnostics.js is not part of the product build - use tools/package.py --diag');
+    assert.ok(script.js.includes('gate.js'));
+  }
+});
+
+test('package.py builds a product XPI and a diagnostic XPI from one tree', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rlm-build-'));
+  const build = (extra) => JSON.parse(execFileSync('python3',
+    [path.join(__dirname, '../tools/package.py'), '--out-dir', tmp].concat(extra), {encoding: 'utf8'}));
+  const inspect = (xpi) => JSON.parse(execFileSync('python3', ['-c',
+    'import json, sys, zipfile\n'
+    + 'z = zipfile.ZipFile(sys.argv[1])\n'
+    + 'm = json.loads(z.read("manifest.json"))\n'
+    + 'g = m["browser_specific_settings"]["gecko"]\n'
+    + 'print(json.dumps({"names": sorted(z.namelist()), "js": m["content_scripts"][0]["js"],\n'
+    + '                   "version": m["version"], "id": g["id"], "name": m["name"]}))', xpi],
+    {encoding: 'utf8'}));
+  try {
+    const product = build([]);
+    const diag = build(['--diag']);
+    const p = inspect(product.path);
+    const d = inspect(diag.path);
+    assert.equal(product.variant, 'product');
+    assert.equal(diag.variant, 'diag');
+    assert.deepEqual(p.names, ['gate.css', 'gate.js', 'manifest.json']);
+    assert.deepEqual(d.names, ['diagnostics.js', 'gate.css', 'gate.js', 'manifest.json']);
+    assert.deepEqual(p.js, ['gate.js']);
+    assert.deepEqual(d.js, ['diagnostics.js', 'gate.js'], 'the recorder must load before the gate');
+    assert.equal(d.version, p.version, 'one source of truth for the version');
+    assert.notEqual(d.id, p.id, 'Firefox can never confuse the two');
+    assert.match(d.name, /diagnostics/);
+  } finally {
+    fs.rmSync(tmp, {recursive: true, force: true});
+  }
 });
