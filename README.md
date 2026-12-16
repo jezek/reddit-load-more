@@ -19,10 +19,13 @@ To remove it sooner, disable or remove the add-on in Firefox and refresh Reddit.
 
 ## Verification and limitations
 
-The add-on was tested on modern Reddit home and r/aww in Firefox 158.0.1,
-using a logged-out session. Both feeds paused without automatic cursor requests;
-a trusted click and then a focused Enter each loaded one batch, followed by
-another stable pause. The test and its limits are described in [ACCEPTANCE.md](ACCEPTANCE.md).
+The add-on was most recently re-verified on 2026-12-16 (version 0.2.0) in
+Firefox 162.0; the earlier record is 2026-10-25 on Firefox 158.0.1. Both were
+logged-out sessions on modern Reddit home and r/aww and both reproduced the
+same cumulative post sequence. Both feeds paused without automatic cursor
+requests; a trusted click and then a focused Enter each loaded one batch,
+followed by another stable pause. The tests and their limits are described in
+[ACCEPTANCE.md](ACCEPTANCE.md).
 The manifest requires Firefox 142 or newer; other versions, logged-in feeds,
 old/mobile Reddit and all communities or sort modes have not all been tested.
 Mouse and keyboard activation were tested, but this is not a full accessibility audit.
@@ -108,8 +111,8 @@ activation, and a failed batch stays retryable. The matcher, permissions,
 extension ID, minimum Firefox version, JavaScript seam and CSS are otherwise
 unchanged.
 
-The live acceptance record in [ACCEPTANCE.md](ACCEPTANCE.md) predates this
-build and has not been re-run for it.
+The live acceptance record in [ACCEPTANCE.md](ACCEPTANCE.md) was re-run for
+0.2.0 on 2026-12-16 (Firefox 162.0); the 0.1.2 build itself was never re-run.
 
 ### Version 0.1.1 compatibility correction
 
